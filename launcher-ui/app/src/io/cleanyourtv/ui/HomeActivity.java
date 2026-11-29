@@ -47,6 +47,7 @@ public class HomeActivity extends Activity {
         }
         if (home != null) home.resume();
         Images.trimSoon();   // Explore's caches, if it was open: Home doesn't use them
+        Updater.onHomeResume(this);   // new version on GitHub? asks on open and once a day
     }
 
     @Override protected void onPause() {

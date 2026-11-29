@@ -58,6 +58,7 @@ public class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         TvConfig.apply(this);
+        Updater.onSettingsResume(this);   // back from Android's "install unknown apps" screen: the update goes on
         view.resume();
         // From ADB: am start -n io.cleanyourtv.ui/.SettingsActivity --ez screensaver true (straight to the preview).
         if (preview == null && getIntent().getBooleanExtra("screensaver", false)) {
@@ -379,9 +380,9 @@ public class SettingsActivity extends Activity {
         private static final int GREET_ROW = 7;
         // The settings are grouped: the main list opens one of these lists. A row is an index of masterLabels() (0-16) or one
         // of the entries after it (a row that used to live on the main list).
-        private static final int V_TMDB = 17, V_STREMIO = 18, V_SERVICES = 19, V_HOME = 20, V_DOCK = 21, V_CATEGORY = 22;
-        private static final int[][] GROUPS = {{V_TMDB, V_STREMIO, V_SERVICES}, {V_CATEGORY, V_HOME, V_DOCK, 7, 11, 12, 6}, {8, 9, 10}, {13, 14, 15, 16}};
-        private static final String[] VIRTUAL_ICONS = {"cloud", "sync", "live_tv", "home", "apps", "search"};
+        private static final int V_TMDB = 17, V_STREMIO = 18, V_SERVICES = 19, V_HOME = 20, V_DOCK = 21, V_CATEGORY = 22, V_UPDATE = 23;
+        private static final int[][] GROUPS = {{V_TMDB, V_STREMIO, V_SERVICES, V_UPDATE}, {V_CATEGORY, V_HOME, V_DOCK, 7, 11, 12, 6}, {8, 9, 10}, {13, 14, 15, 16}};
+        private static final String[] VIRTUAL_ICONS = {"cloud", "sync", "live_tv", "home", "apps", "search", "sync"};
         private int group;   // which of GROUPS the list on screen is
 
         private String[] mainLabels() {
@@ -532,7 +533,11 @@ public class SettingsActivity extends Activity {
                 String[] labels = masterLabels(), values = masterValues();
                 int i = mi();
                 name = labels[i];
-                if (i >= V_TMDB) {
+                if (i == V_UPDATE) {
+                    about = Ui.tr("O app procura sozinho uma versão nova ao abrir e uma vez por dia. OK procura agora. Ao confirmar, baixa, confere o SHA-256 e abre o instalador do Android.",
+                            "The app looks for a new version by itself when it opens and once a day. OK looks now. On confirm it downloads, checks the SHA-256 and opens Android's installer.");
+                    icon = VIRTUAL_ICONS[i - V_TMDB];
+                } else if (i >= V_TMDB) {
                     int[] old = {5, 6, 4, 1, 2, 7};
                     about = legacyInfo(old[i - V_TMDB])[1];
                     icon = VIRTUAL_ICONS[i - V_TMDB];
@@ -583,7 +588,8 @@ public class SettingsActivity extends Activity {
                     Ui.tr("Categorias da fileira", "Row categories"), Ui.tr("Perfis infantis", "Kids profiles"),
                     Ui.tr("Apps do perfil infantil", "Kids profile apps"), Ui.tr("Jogos do perfil infantil", "Kids profile games"), Ui.tr("Foto do perfil", "Profile photo"),
                     Ui.tr("Conta TMDB", "TMDB account"), Ui.tr("Conta Stremio", "Stremio account"), Ui.tr("Meus streamings", "Services"),
-                    Ui.tr("Idioma e clima", "Language and weather"), Ui.tr("Apps do dock", "Shelf"), Ui.tr("Categoria inicial", "Home category")};
+                    Ui.tr("Idioma e clima", "Language and weather"), Ui.tr("Apps do dock", "Shelf"), Ui.tr("Categoria inicial", "Home category"),
+                    Ui.tr("Atualização do app", "App update")};
         }
 
         private static final String[] TRAILER_APPS = {"", DeepLinks.SMARTTUBE, "com.google.android.youtube.tv"};
@@ -608,7 +614,7 @@ public class SettingsActivity extends Activity {
                     Prefs.gamesInput().isEmpty() ? Ui.tr("Nenhuma", "None") : Prefs.gamesInput(),
                     Prefs.gamesScreen().isEmpty() ? Ui.tr("Padrão do PC", "PC's default") : Prefs.getString("gamesScreenName", Prefs.gamesScreen()),
                     blockedSummary(), categoriesSummary(), kidProfilesSummary(), kidAppsSummary(), kidGamesSummary(), Ui.tr("Personagens famosos", "Famous characters"),
-                    account(), stremioState(), "", "", "", Recs.categoryLabel()};
+                    account(), stremioState(), "", "", "", Recs.categoryLabel(), Updater.statusLine(getContext())};
         }
 
         private String kidProfilesSummary() {
@@ -1730,6 +1736,9 @@ public class SettingsActivity extends Activity {
                 return;
             } else if (screen == MASTER && mi() == V_SERVICES) {
                 activity.startActivity(new Intent(c, ServicesActivity.class));
+                return;
+            } else if (screen == MASTER && mi() == V_UPDATE) {
+                Updater.checkNow(activity);
                 return;
             } else if (screen == MASTER && mi() == V_HOME) {
                 screen = HOME_SETTINGS;
