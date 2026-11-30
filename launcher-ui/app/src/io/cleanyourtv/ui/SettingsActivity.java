@@ -198,7 +198,7 @@ public class SettingsActivity extends Activity {
             switch (screen) {
                 case MAIN: {
                     String[] names = {Ui.tr("Protetor de tela, ver agora", "Screensaver, preview") + ", " + styleName(Prefs.screensaverStyle()),
-                            mainLabels()[1], mainLabels()[2], mainLabels()[3], mainLabels()[4], mainLabels()[5], mainLabels()[6]};
+                            mainLabels()[1], mainLabels()[2], mainLabels()[3], mainLabels()[4], mainLabels()[5], mainLabels()[6], mainLabels()[7]};
                     return row < names.length ? names[row] : "";
                 }
                 case MASTER:
@@ -375,19 +375,20 @@ public class SettingsActivity extends Activity {
         private TextPaint panelText;
         private android.graphics.RadialGradient[] glows;
         private final android.graphics.Matrix glowMatrix = new android.graphics.Matrix();
-        private static final String[] MAIN_ICONS = {"bedtime", "cloud", "home", "play", "apps", "tune", "tv_settings"};
-        private static final int MAIN_LABELS_COUNT = 7;
+        private static final String[] MAIN_ICONS = {"bedtime", "cloud", "home", "play", "play", "apps", "tune", "tv_settings"};
+        private static final int MAIN_LABELS_COUNT = 8;
         private static final int GREET_ROW = 7;
         // The settings are grouped: the main list opens one of these lists. A row is an index of masterLabels() (0-16) or one
         // of the entries after it (a row that used to live on the main list).
         private static final int V_TMDB = 17, V_STREMIO = 18, V_SERVICES = 19, V_HOME = 20, V_DOCK = 21, V_CATEGORY = 22, V_UPDATE = 23;
-        private static final int[][] GROUPS = {{V_TMDB, V_STREMIO, V_SERVICES, V_UPDATE}, {V_CATEGORY, V_HOME, V_DOCK, 7, 11, 12, 6}, {8, 9, 10}, {13, 14, 15, 16}};
+        // Group 2 (Abas e reprodução) brings back rows 0-6, which no group listed (they could not be reached).
+        private static final int[][] GROUPS = {{V_TMDB, V_STREMIO, V_SERVICES, V_UPDATE}, {V_CATEGORY, V_HOME, V_DOCK, 7, 11, 12}, {0, 1, 2, 3, 4, 5, 6}, {8, 9, 10}, {13, 14, 15, 16}};
         private static final String[] VIRTUAL_ICONS = {"cloud", "sync", "live_tv", "home", "apps", "search", "sync"};
         private int group;   // which of GROUPS the list on screen is
 
         private String[] mainLabels() {
             return new String[] {Ui.tr("Protetor de tela", "Screensaver"), Ui.tr("Contas", "Accounts"), Ui.tr("Tela inicial", "Home screen"),
-                    Ui.tr("Jogos do PC", "PC games"), Ui.tr("Perfis e crianças", "Profiles and kids"),
+                    Ui.tr("Abas e reprodução", "Tabs and playback"), Ui.tr("Jogos do PC", "PC games"), Ui.tr("Perfis e crianças", "Profiles and kids"),
                     Ui.tr("Atalhos do controle", "Remote Buttons"), Ui.tr("Configurações do Android", "TV Settings")};
         }
 
@@ -447,9 +448,10 @@ public class SettingsActivity extends Activity {
                 case 0: return new String[] {Ui.tr("Protetor de tela", "Screensaver"), Ui.tr("O que aparece quando a TV fica parada. As setas trocam o estilo, OK mostra agora.", "What shows when the TV sits idle. The arrows change the style, OK shows it now."), styleName(Prefs.screensaverStyle())};
                 case 1: return new String[] {Ui.tr("Contas", "Accounts"), Ui.tr("TMDB (fotos, sugestões e trailers), Stremio (a aba Continuar) e os streamings que você assina.", "TMDB (photos, picks and trailers), Stremio (the Continue tab) and the streaming services you pay for."), ""};
                 case 2: return new String[] {Ui.tr("Tela inicial", "Home screen"), Ui.tr("Categoria inicial, idioma e clima, apps do dock, nome na saudação e os gêneros e categorias que aparecem.", "Home category, language and weather, shelf apps, the name in the greeting and the genres and categories shown."), ""};
-                case 3: return new String[] {Ui.tr("Jogos do PC", "PC games"), Ui.tr("Liga a TV aos jogos do computador: conectar, entrada HDMI e a tela do PC.", "Connects the TV to the computer's games: pairing, HDMI input and the PC's screen."), ""};
-                case 4: return new String[] {Ui.tr("Perfis e crianças", "Profiles and kids"), Ui.tr("Perfis infantis, o que cada criança pode abrir e a foto de cada perfil.", "Kids profiles, what each child can open and each profile's photo."), kidProfilesSummary()};
-                case 5: return new String[] {Ui.tr("Atalhos do controle", "Remote Buttons"), Ui.tr("Troque o que cada botão do controle abre: um app, uma entrada HDMI ou uma função. Vale de dentro de qualquer app.", "Change what each remote button opens: an app, an HDMI input or a function, from inside any app."), RemoteKeys.remoteName(getContext())};
+                case 3: return new String[] {Ui.tr("Abas e reprodução", "Tabs and playback"), Ui.tr("Abas Continuar e categorias, onde filmes e séries abrem, o app dos trailers, a troca do destaque, títulos por aba e infantil nas sugestões.", "Continue and category tabs, where titles open, the trailer app, the hero timing, titles per tab and kids titles."), ""};
+                case 4: return new String[] {Ui.tr("Jogos do PC", "PC games"), Ui.tr("Liga a TV aos jogos do computador: conectar, entrada HDMI e a tela do PC.", "Connects the TV to the computer's games: pairing, HDMI input and the PC's screen."), ""};
+                case 5: return new String[] {Ui.tr("Perfis e crianças", "Profiles and kids"), Ui.tr("Perfis infantis, o que cada criança pode abrir e a foto de cada perfil.", "Kids profiles, what each child can open and each profile's photo."), kidProfilesSummary()};
+                case 6: return new String[] {Ui.tr("Atalhos do controle", "Remote Buttons"), Ui.tr("Troque o que cada botão do controle abre: um app, uma entrada HDMI ou uma função. Vale de dentro de qualquer app.", "Change what each remote button opens: an app, an HDMI input or a function, from inside any app."), RemoteKeys.remoteName(getContext())};
                 default: return new String[] {Ui.tr("Configurações do Android", "TV Settings"), Ui.tr("As configurações do Android TV: rede, som, imagem e apps.", "Android TV's own settings: network, sound, picture and apps."), ""};
             }
         }
@@ -479,9 +481,9 @@ public class SettingsActivity extends Activity {
                 {"Quantos títulos cada aba mostra (o Continuar mostra até 5).", "How many titles each tab shows (Continue shows up to 5)."},
                 {"Filmes e séries infantis ficam fora das sugestões e das categorias.", "Kids movies and shows stay out of the picks and the categories."},
                 {"A saudação muda com a hora (bom dia, boa tarde, boa noite, boa madrugada) e chama você pelo nome. OK para mudar o nome.", "The name after \"Welcome\" at the top of Home. OK to change it."},
-                {"Mostra os jogos do computador na aba Jogos e no dock, e abre o jogo pelo controle. No computador, abra o Jogos do PC (pasta pc-games); aqui, OK procura o computador na rede e você clica em Sim na tela dele. Com ele conectado, OK desconecta.", "Shows the computer's games in the Games tab and the dock, and opens them with the remote. Start PC Games on the computer (pc-games folder); here, OK finds it on the network and you click Yes on its screen. When connected, OK disconnects."},
-                {"A entrada HDMI onde o computador está ligado: a TV muda para ela quando o jogo abre. Em \"Nenhuma\" (projetor, TV sem entradas) a imagem do PC chega sozinha. As setas trocam.", "The HDMI input the computer is plugged into: the TV switches to it when a game opens. \"None\" (projector, TV without inputs): the PC's picture arrives by itself. The arrows change it."},
-                {"Qual tela do computador mostra o jogo aberto por esta TV: ela vira a única tela enquanto o jogo roda e tudo volta ao fechar. OK busca as telas do PC.", "Which of the computer's screens shows a game opened from this TV: it becomes the only screen while the game runs, and everything comes back when it closes. OK lists the PC's screens."},
+                {"Liga a TV ao computador para jogar pelo controle. 1) No computador, abra o Jogos do PC (pasta pc-games). 2) Aqui, aperte OK: a TV acha o computador na rede e ele pergunta se aceita; clique em Sim. Já conectado, o OK abre: procurar jogos novos, conectar outro computador ou desconectar.", "Shows the computer's games in the Games tab and the dock, and opens them with the remote. Start PC Games on the computer (pc-games folder); here, OK finds it on the network and you click Yes on its screen. When connected, OK disconnects."},
+                {"Em qual entrada HDMI da TV o cabo do computador está. Ao abrir um jogo, a TV troca sozinha para essa entrada. Use \"Nenhuma\" se o PC chega por outro caminho (projetor, Steam Link, Moonlight). As setas trocam.", "The HDMI input the computer is plugged into: the TV switches to it when a game opens. \"None\" (projector, TV without inputs): the PC's picture arrives by itself. The arrows change it."},
+                {"Se o computador tem mais de um monitor: escolha qual deles é esta TV. Enquanto o jogo roda, só ele fica ligado (o jogo abre na TV) e os outros voltam ao fechar. \"Não mexer\" deixa as telas como estão. OK lista os monitores do PC.", "Which of the computer's screens shows a game opened from this TV: it becomes the only screen while the game runs, and everything comes back when it closes. OK lists the PC's screens."},
                 {"Gêneros que a tela inicial nunca sugere, nas abas e nas categorias (terror, romance...). OK marca e desmarca. O Explorar e a busca continuam achando tudo.", "Genres Home never suggests, in its tabs and categories (horror, romance...). OK ticks and unticks them. Explore and search still find everything."},
                 {"Quais listas aparecem na fileira abaixo das abas (Top 10, Netflix, Nota 8+, Marvel, Anime...). OK marca e desmarca. Pelo menos uma fica ligada.", "Which lists the row under the tabs offers (Top 10, Netflix, Top rated, Marvel, Anime...). OK ticks and unticks them. At least one stays on."},
                 {"Perfis para as crianças: na tela inicial, o botão de pessoa troca o perfil. O perfil infantil mostra só filmes e séries infantis e os jogos que você marcar, sem Continuar, Entradas nem Configurações. OK abre a lista: um nome apaga, \"Novo\" cria.", "Profiles for the kids: on Home, the person button switches the profile. A kids profile shows only kids movies and shows, with no Continue, Games, Inputs or Settings. OK opens the list: a name deletes it, \"New\" creates one."},
@@ -575,7 +577,7 @@ public class SettingsActivity extends Activity {
                 value.setTextAlign(Paint.Align.LEFT);
                 c.drawText(now, px, ny + 44 * k, value);
             }
-            drawRecs(c, bottom - 130 * k, px);
+            drawRecs(c, bottom - 130 * k, px, screen == MASTER && mi() == V_TMDB);   // the TMDB credit only on its own item, not on every page
         }
 
         private String[] masterLabels() {
@@ -583,8 +585,8 @@ public class SettingsActivity extends Activity {
                     Ui.tr("Abrir filmes e séries em", "Open movies and shows in"), Ui.tr("Trailers tocam em", "Trailers play in"),
                     Ui.tr("Trocar o destaque a cada", "Next hero title every"), Ui.tr("Títulos por aba", "Titles per tab"),
                     Ui.tr("Infantil nas sugestões", "Kids titles in picks"), Ui.tr("Nome na saudação", "Name in the greeting"),
-                    Ui.tr("Jogos do PC", "PC games"), Ui.tr("Entrada do computador", "Computer's input"),
-                    Ui.tr("Tela do computador", "Computer's screen"), Ui.tr("Gêneros bloqueados", "Blocked genres"),
+                    Ui.tr("Jogos do PC: computador", "PC games: computer"), Ui.tr("Jogos do PC: entrada HDMI", "PC games: HDMI input"),
+                    Ui.tr("Jogos do PC: monitor", "PC games: monitor"), Ui.tr("Gêneros bloqueados", "Blocked genres"),
                     Ui.tr("Categorias da fileira", "Row categories"), Ui.tr("Perfis infantis", "Kids profiles"),
                     Ui.tr("Apps do perfil infantil", "Kids profile apps"), Ui.tr("Jogos do perfil infantil", "Kids profile games"), Ui.tr("Foto do perfil", "Profile photo"),
                     Ui.tr("Conta TMDB", "TMDB account"), Ui.tr("Conta Stremio", "Stremio account"), Ui.tr("Meus streamings", "Services"),
@@ -612,7 +614,7 @@ public class SettingsActivity extends Activity {
                     Games.configured() ? (Prefs.gamesName().isEmpty() ? Ui.tr("Conectado", "Connected") : Prefs.gamesName())
                             : Ui.tr("Não conectado", "Not connected"),
                     Prefs.gamesInput().isEmpty() ? Ui.tr("Nenhuma", "None") : Prefs.gamesInput(),
-                    Prefs.gamesScreen().isEmpty() ? Ui.tr("Padrão do PC", "PC's default") : Prefs.getString("gamesScreenName", Prefs.gamesScreen()),
+                    Prefs.gamesScreen().isEmpty() ? Ui.tr("Como o PC já usa", "As the PC is set") : "none".equals(Prefs.gamesScreen()) ? Ui.tr("Não mexer", "Leave as is") : Prefs.getString("gamesScreenName", Prefs.gamesScreen()),
                     blockedSummary(), categoriesSummary(), kidProfilesSummary(), kidAppsSummary(), kidGamesSummary(), Ui.tr("Personagens famosos", "Famous characters"),
                     account(), stremioState(), "", "", "", Recs.categoryLabel(), Updater.statusLine(getContext())};
         }
@@ -979,8 +981,8 @@ public class SettingsActivity extends Activity {
                         return;
                     }
                     String[] names = new String[list.size() + 2];
-                    names[0] = Ui.tr("Padrão do PC", "PC's default");
-                    names[1] = Ui.tr("Não trocar as telas", "Don't switch screens");
+                    names[0] = Ui.tr("Como o PC já usa (configuração do Jogos do PC)", "As the PC is set (PC Games settings)");
+                    names[1] = Ui.tr("Não mexer nos monitores", "Leave the monitors as they are");
                     for (int i = 0; i < list.size(); i++) names[i + 2] = list.get(i)[1];
                     new RedAlert(activity)
                             .setTitle(Ui.tr("Tela do computador", "Computer's screen"))
@@ -1094,15 +1096,17 @@ public class SettingsActivity extends Activity {
         }
 
         /** Only what is wrong with the titles (no key, an error), and the credit TMDB asks for. */
-        private float drawRecs(Canvas c, float y, float x) {
+        private float drawRecs(Canvas c, float y, float x, boolean credit) {
             String error = recs.optString("error");
             String line = !hasKey ? Ui.tr("Sem chave do TMDB: digite a sua em Conta TMDB.", "No TMDB key: type yours under TMDB account.")
                     : !error.isEmpty() ? Ui.tr("Erro: ", "Error: ") + error + "." : "";
             if (!line.isEmpty()) c.drawText(TextUtils.ellipsize(line, notice, (PANEL_R - PANEL_X - 96) * k, TextUtils.TruncateAt.END).toString(), x, y + 42 * k, notice);
-            version.setTextAlign(Paint.Align.LEFT);
-            c.drawText(Ui.tr("Usa a API do TMDB, sem endosso ou certificação do TMDB.",
-                    "This product uses the TMDB API but is not endorsed or certified by TMDB."), x, y + 78 * k, version);
-            version.setTextAlign(Paint.Align.CENTER);
+            if (credit) {
+                version.setTextAlign(Paint.Align.LEFT);
+                c.drawText(Ui.tr("Usa a API do TMDB, sem endosso ou certificação do TMDB.",
+                        "This product uses the TMDB API but is not endorsed or certified by TMDB."), x, y + 78 * k, version);
+                version.setTextAlign(Paint.Align.CENTER);
+            }
             return y + 78 * k;
         }
 
@@ -1211,7 +1215,7 @@ public class SettingsActivity extends Activity {
                                     group = 1;
                                     screen = MASTER;
                                 } else {
-                                    focus = screen == MASTER ? group + 1 : screen == REMOTE_KEYS ? 5 : 0;
+                                    focus = screen == MASTER ? group + 1 : screen == REMOTE_KEYS ? 6 : 0;
                                     screen = MAIN;
                                 }
                             }
@@ -1774,15 +1778,38 @@ public class SettingsActivity extends Activity {
                 return;
             } else if (screen == MASTER && mi() == GREET_ROW + 1) {
                 if (Games.configured()) {
+                    // Connected: what people actually want here is to refresh the games; disconnecting is the last option.
+                    String[] opts = {Ui.tr("Procurar jogos novos agora", "Look for new games now"),
+                            Ui.tr("Conectar outro computador", "Connect another computer"),
+                            Ui.tr("Desconectar este computador", "Disconnect this computer")};
                     new RedAlert(activity)
-                            .setTitle(Ui.tr("Desconectar o computador?", "Disconnect the computer?"))
-                            .setMessage(Ui.tr("A aba Jogos e o dock de jogos somem até você conectar de novo.", "The Games tab and dock go away until you connect again."))
-                            .setPositiveButton(Ui.tr("Desconectar", "Disconnect"), (d, which) -> {
-                                Games.forget();
-                                HomeData.get(getContext()).settingsChanged();
-                                invalidate();
+                            .setTitle(Prefs.gamesName().isEmpty() ? Ui.tr("Computador conectado", "Computer connected") : Prefs.gamesName())
+                            .setItems(opts, (d, which) -> {
+                                if (which == 0) {
+                                    Toast.makeText(activity, Ui.tr("Procurando jogos no computador (pode levar até 1 minuto)...", "Looking for games on the computer (up to a minute)..."), Toast.LENGTH_LONG).show();
+                                    Games.rescan(n -> {
+                                        Toast.makeText(activity, n < 0 ? Ui.tr("O computador não respondeu. Ele está ligado e com o Jogos do PC aberto?", "The computer didn't answer. Is it on, with PC Games open?")
+                                                : Ui.tr(n + " jogos no computador. A aba Jogos já está atualizada.", n + " games on the computer. The Games tab is up to date."), Toast.LENGTH_LONG).show();
+                                        HomeData.get(getContext()).settingsChanged();
+                                        invalidate();
+                                    });
+                                } else if (which == 1) {
+                                    Games.forget();
+                                    Games.pair(activity, this::invalidate);
+                                } else {
+                                    new RedAlert(activity)
+                                            .setTitle(Ui.tr("Desconectar o computador?", "Disconnect the computer?"))
+                                            .setMessage(Ui.tr("A aba Jogos e o dock de jogos somem até você conectar de novo.", "The Games tab and dock go away until you connect again."))
+                                            .setPositiveButton(Ui.tr("Desconectar", "Disconnect"), (d2, w2) -> {
+                                                Games.forget();
+                                                HomeData.get(getContext()).settingsChanged();
+                                                invalidate();
+                                            })
+                                            .setNegativeButton(Ui.tr("Cancelar", "Cancel"), null)
+                                            .show();
+                                }
                             })
-                            .setNegativeButton(Ui.tr("Cancelar", "Cancel"), null)
+                            .setNegativeButton(Ui.tr("Fechar", "Close"), null)
                             .show();
                 } else {
                     Games.pair(activity, this::invalidate);
@@ -1814,11 +1841,11 @@ public class SettingsActivity extends Activity {
             } else if (focus == 0) {
                 pause();
                 activity.showPreview();
-            } else if (focus >= 1 && focus <= 4) {
-                group = focus - 1;   // Accounts, Home screen, PC games, Profiles and kids
+            } else if (focus >= 1 && focus <= 5) {
+                group = focus - 1;   // Accounts, Home screen, Tabs and playback, PC games, Profiles and kids
                 screen = MASTER;
                 focus = 0;
-            } else if (focus == 5) {
+            } else if (focus == 6) {
                 loadApps();
                 askKeysService();
                 screen = REMOTE_KEYS;

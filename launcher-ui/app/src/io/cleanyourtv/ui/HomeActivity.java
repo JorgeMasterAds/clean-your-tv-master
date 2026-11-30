@@ -15,6 +15,7 @@ public class HomeActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TrailerAddon.start(this);   // Trailers PT-BR inside Stremio (local add-on, 127.0.0.1 only)
         Ui.init(this);
         Avatars.warmProfiles(this);
         home = new HomeView(this);

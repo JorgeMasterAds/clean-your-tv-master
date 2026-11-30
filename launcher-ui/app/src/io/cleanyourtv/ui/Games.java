@@ -228,6 +228,20 @@ final class Games {
     }
 
     /** The PC's games with their covers, for the dock under Inputs and Shortcuts; null when the PC doesn't answer. */
+    /** Asks the PC to look at its disks again (new installs, removed games). Gives the count, or -1 if it didn't answer. */
+    static void rescan(java.util.function.IntConsumer done) {
+        new Thread(() -> {
+            int n = -1;
+            try {
+                n = new JSONArray(request("GET", "/api/games?fresh=1&t=" + token())).length();
+            } catch (Exception e) {
+                AppLog.w("games rescan: " + e.getMessage());
+            }
+            int result = n;
+            MAIN.post(() -> done.accept(result));
+        }).start();
+    }
+
     static void list(java.util.function.Consumer<List<Game>> done) {
         new Thread(() -> {
             List<Game> out = null;
@@ -463,7 +477,7 @@ final class Games {
         HttpURLConnection c = (HttpURLConnection) new URL("http://" + host + path).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(4000);
-        c.setReadTimeout(method.equals("POST") ? 15000 : 30000);
+        c.setReadTimeout(method.equals("POST") ? 15000 : path.contains("fresh=") ? 90000 : 30000);   // a full rescan of the disks can take a minute
         if (method.equals("POST")) {
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(0);

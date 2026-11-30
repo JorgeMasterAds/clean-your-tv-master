@@ -377,6 +377,42 @@ final class Recs {
         return null;
     }
 
+    /**
+     * The trailer of a title known by its IMDb id (what Stremio uses): TMDB finds the title, then the best trailer in
+     * the TV's language (dubbed, then subtitled), else English. Returns {youtubeId, "pt"|"en"} or null. Off the main thread.
+     */
+    static String[] trailerForImdb(Context c, String imdb) {
+        Recs r = get(c);
+        try {
+            JSONObject f = r.get("/find/" + imdb + "?external_source=imdb_id&language=" + lang());
+            JSONArray m = f.optJSONArray("movie_results"), t = f.optJSONArray("tv_results");
+            Pick p = new Pick();
+            if (m != null && m.length() > 0) { p.id = m.getJSONObject(0).optInt("id"); p.kind = "movie"; }
+            else if (t != null && t.length() > 0) { p.id = t.getJSONObject(0).optInt("id"); p.kind = "tv"; }
+            else return null;
+            // Same order as Home: the TV's language first. Says which language came back.
+            for (String l : new String[] {lang(), "en-US"}) {
+                JSONArray v = r.get("/" + p.kind + "/" + p.id + "/videos?language=" + l).optJSONArray("results");
+                String best = null;
+                int bestScore = -1;
+                for (int i = 0; v != null && i < v.length(); i++) {
+                    JSONObject o = v.getJSONObject(i);
+                    if (!"YouTube".equals(o.optString("site"))) continue;
+                    String type = o.optString("type"), name = o.optString("name").toLowerCase(java.util.Locale.ROOT);
+                    int score = "Trailer".equals(type) ? 2 : "Teaser".equals(type) ? 1 : -1;
+                    if (score < 0) continue;
+                    if (name.contains("dublad") || name.contains("dubbed")) score += 20;
+                    else if (name.contains("legendad") || name.contains("subtitled")) score += 10;
+                    if (score > bestScore) { bestScore = score; best = o.optString("key"); }
+                }
+                if (best != null) return new String[] {best, l.equals("en-US") ? "en" : "pt"};
+            }
+        } catch (Exception e) {
+            AppLog.w("trailer imdb: " + e.getMessage());
+        }
+        return null;
+    }
+
     /** The trailer for a Home pick, looked up on the network: call it off the main thread. */
     static String trailerFor(Context c, Pick p) {
         if (p.trailer != null) return p.trailer;
@@ -927,13 +963,16 @@ final class Recs {
         }
         // 2. Recent releases on the TV's services: movies from the past year and shows with a new episode in the
         //    past 3 months.
-        JSONArray movies = get("/discover/movie?vote_count.gte=300&vote_average.gte=7&without_genres=10751,16,10402&primary_release_date.gte=" + day(-365)
+        StringBuilder noMovie = new StringBuilder("10751,16,10402"), noShow = new StringBuilder("16,10762,10751,10763,10764,10767");
+        for (int no : blockedIds("movie")) noMovie.append(',').append(no);   // genres blocked in Settings also leave the new releases
+        for (int no : blockedIds("tv")) noShow.append(',').append(no);
+        JSONArray movies = get("/discover/movie?vote_count.gte=300&vote_average.gte=7&without_genres=" + noMovie + "&primary_release_date.gte=" + day(-365)
                 + "&primary_release_date.lte=" + day(0) + common).getJSONArray("results");
-        JSONArray shows = get("/discover/tv?vote_count.gte=100&vote_average.gte=7.2&without_genres=16,10762,10751,10763,10764,10767&first_air_date.gte=2016-01-01&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0)
+        JSONArray shows = get("/discover/tv?vote_count.gte=100&vote_average.gte=7.2&without_genres=" + noShow + "&first_air_date.gte=2016-01-01&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0)
                 + common).getJSONArray("results");
         List<Pick> newMovies = new ArrayList<>(), newShows = new ArrayList<>();
-        for (int i = 0; i < movies.length(); i++) add(newMovies, movies.getJSONObject(i), "movie");
-        for (int i = 0; i < shows.length(); i++) add(newShows, shows.getJSONObject(i), "tv");
+        for (int i = 0; i < movies.length(); i++) if (!blocked(movies.getJSONObject(i), "movie")) add(newMovies, movies.getJSONObject(i), "movie");
+        for (int i = 0; i < shows.length(); i++) if (!blocked(shows.getJSONObject(i), "tv")) add(newShows, shows.getJSONObject(i), "tv");
         // Titles in the TV's language first in each group (a stable sort keeps TMDB's order among them): a row of
         // originals in other scripts reads like an error. In English almost everything already has its title.
         if (!Ui.en) {
@@ -1162,6 +1201,7 @@ final class Recs {
         stamp = stamp * 31L + Prefs.providersStamp();
         stamp = stamp * 31L + Prefs.blockedGenres().hashCode();   // genres blocked in Settings: the list is fetched again
         stamp = stamp * 31L + (Prefs.kidsMode() ? 7 : 0);          // a kid profile has its own list
+        stamp = stamp * 31L + 2;   // filter version: 2 = blocked genres also leave the new releases (refetch once)
         return stamp;
     }
 
