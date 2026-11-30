@@ -33,7 +33,7 @@ final class TrailerAddon {
     static JSONObject manifest() throws org.json.JSONException {
         return new JSONObject()
                 .put("id", "io.cleanyourtv.trailers")
-                .put("version", "1.0.0")
+                .put("version", "1.1.0")
                 .put("name", "Trailers PT-BR")
                 .put("description", "Trailer em português de cada filme e série (TMDB), no Stremio ou no SmartTube. Vem do Clean Your TV Master desta TV.")
                 .put("resources", new JSONArray().put("stream"))
@@ -88,7 +88,7 @@ final class TrailerAddon {
             byte[] b = body.getBytes(StandardCharsets.UTF_8);
             OutputStream out = sock.getOutputStream();
             out.write(("HTTP/1.1 " + code + (code == 200 ? " OK" : " Not Found") + "\r\nContent-Type: application/json; charset=utf-8\r\n"
-                    + "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nCache-Control: max-age=86400\r\n"
+                    + "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nCache-Control: max-age=3600\r\n"
                     + "Content-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             out.write(b);
             out.flush();
@@ -108,9 +108,9 @@ final class TrailerAddon {
                 String[] t = Recs.trailerForImdb(c, imdb);
                 if (t != null) {
                     String lang = "pt".equals(t[1]) ? "em português" : "em inglês (sem versão em português)";
-                    list.put(new JSONObject().put("name", "Trailer").put("title", "Trailer " + lang).put("ytId", t[0]));
-                    list.put(new JSONObject().put("name", "SmartTube").put("title", "Abrir o trailer " + lang + " no SmartTube")
-                            .put("externalUrl", "https://www.youtube.com/watch?v=" + t[0]));
+                    // Only SmartTube: a YouTube link (or a ytId stream) would open the YouTube app, which is not wanted.
+                    list.put(new JSONObject().put("name", "▶ Trailer PT-BR").put("title", "Trailer " + lang + " (abre no SmartTube)")
+                            .put("externalUrl", "cleanyourtv://trailer?v=" + t[0]));
                 }
             }
         }
