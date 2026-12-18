@@ -194,6 +194,7 @@ final class Games {
         String source = "";   // Steam, Epic, Riot, PC
         long played;          // last played, in seconds (0 = never seen)
         double hours;         // hours played (Steam's count, or the PC's own for games opened from the TV)
+        int minutes;          // exact minutes played (so under 1 hour shows "17 min jogados", not "0,3 h")
 
         Game(String id, String name, android.graphics.Bitmap cover, String art) {
             this.id = id;
@@ -256,6 +257,7 @@ final class Games {
                     one.source = g.optString("source");
                     one.played = g.optLong("played");
                     one.hours = g.optDouble("hours", 0);
+                    one.minutes = g.has("minutes") ? g.optInt("minutes", 0) : (int) Math.round(one.hours * 60);
                     out.add(one);
                 }
             } catch (Exception e) {
@@ -280,7 +282,7 @@ final class Games {
         }).start();
     }
 
-    /** "Jogado hoje · 12 h jogadas · Steam": when, how long and where, for the line under the game's name. */
+    /** "Jogado hoje · 12 h jogadas · Steam" or "17 min jogados": when, how long and where. */
     static String about(Game g) {
         StringBuilder b = new StringBuilder();
         if (g.played > 0) {
@@ -293,13 +295,54 @@ final class Games {
         } else {
             b.append(Ui.tr("Ainda não jogado", "Not played yet"));
         }
-        if (g.hours >= 0.1) {
-            String h = g.hours < 10 ? String.format(java.util.Locale.ROOT, "%.1f", g.hours).replace('.', Ui.en ? '.' : ',')
-                    : String.valueOf(Math.round(g.hours));
-            b.append(" · ").append(h).append(Ui.tr(" h jogadas", " h played"));
+        int mins = g.minutes > 0 ? g.minutes : (int) Math.round(g.hours * 60);
+        if (mins > 0) {
+            b.append(" · ").append(formatPlaytime(mins));
         }
         if (g.source != null && !g.source.isEmpty() && !"PC".equals(g.source)) b.append(" · ").append(g.source);
         return b.toString();
+    }
+
+    static String formatPlaytime(int mins) {
+        if (mins < 60) return mins + Ui.tr(" min jogados", " min played");
+        int h = mins / 60, m = mins % 60;
+        if (h < 10) {
+            if (m == 0) return h + (h == 1 ? Ui.tr(" h jogada", " h played") : Ui.tr(" h jogadas", " h played"));
+            return h + " h " + m + " min" + Ui.tr(" jogados", " played");
+        }
+        return h + Ui.tr(" h jogadas", " h played");
+    }
+
+    static String formatShort(int sec) {
+        int mins = Math.max(1, (int) Math.round(sec / 60.0));
+        if (mins < 60) return mins + "m";
+        int h = mins / 60, m = mins % 60;
+        return m == 0 ? h + "h" : h + "h" + String.format(java.util.Locale.ROOT, "%02d", m);
+    }
+
+    static String formatDuration(int sec) {
+        int mins = Math.max(1, (int) Math.round(sec / 60.0));
+        if (mins < 60) return mins + " min";
+        int h = mins / 60, m = mins % 60;
+        return m == 0 ? h + " h" : h + " h " + m + " min";
+    }
+
+    /** Fetches play metrics and session calendar from the PC (/api/stats); null when unreachable. */
+    static void stats(java.util.function.Consumer<JSONObject> done) {
+        new Thread(() -> {
+            JSONObject res = null;
+            try {
+                res = new JSONObject(request("GET", "/api/stats?t=" + token()));
+            } catch (Exception e) {
+                AppLog.w("games stats: " + e.getMessage());
+            }
+            JSONObject out = res;
+            MAIN.post(() -> done.accept(out));
+        }).start();
+    }
+
+    static void openCalendar(Activity a) {
+        a.startActivity(new Intent(a, GamesCalendarActivity.class));
     }
 
     private static long startOfDay(java.util.Calendar c) {

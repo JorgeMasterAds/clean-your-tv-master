@@ -52,6 +52,7 @@ final class Recs {
         boolean cont;           // from the Stremio library ("Continue watching"), shown first
         float progress;         // how far in (0..1), for the bar under the title
         boolean localized;      // the title reads in the TV's language (not saved: it only orders a fresh list)
+        boolean watchable = true; // false when a movie is still only in cinemas (no streaming/digital/physical release)
     }
 
     interface Listener { void onRecs(); }
@@ -130,6 +131,7 @@ final class Recs {
     private volatile boolean light;     // light design: builds only the cards (all three tabs' cards fit in memory)
     private volatile long failedAt, keyStamp;
     private volatile String listLanguage = "";   // language used for the saved titles, genres and texts
+    private volatile String listDay = "";        // YYYY-MM-DD when picks were last fetched (new day = fresh variety)
 
     private Recs(Context c) {
         context = c;
@@ -151,6 +153,7 @@ final class Recs {
             period = cache.getInt("period", -1);
             listAt = cache.getLong("listAt", 0);
             listLanguage = cache.getString("language", cache.getBoolean("english", false) ? "en" : "pt");
+            listDay = cache.getString("listDay", "");
             keyStamp = cache.getLong("keyStamp", 0);
         } catch (Exception ignored) {
         }
@@ -220,7 +223,8 @@ final class Recs {
         Map<String, Boolean> have = new HashMap<>();   // one look per app, not per title (this runs every 15 s)
         for (Pick p : picks) {
             if ((kind == null || kind.equals(p.kind))
-                    && (!p.detailed || (p.pkg != null && have.computeIfAbsent(p.pkg, this::installed)))) list.add(p);   // app missing: skip
+                    && (!p.detailed || (p.pkg != null && have.computeIfAbsent(p.pkg, this::installed)))
+                    && !Tmdb.isSeen(context, p.kind, p.id)) list.add(p);   // app missing or already seen: skip
         }
         if (list.isEmpty()) return list;
         long hour = System.currentTimeMillis() / 3600_000L;
@@ -301,6 +305,7 @@ final class Recs {
     }
     private final Map<String, List<Pick>> categoryPicks = new HashMap<>();
     private final Map<String, Long> categoryAt = new HashMap<>();
+    private final Map<String, String> categoryDay = new HashMap<>();
     private final java.util.Set<String> categoryLoading = new java.util.HashSet<>();
     private final java.util.Set<String> categoryFailed = new java.util.HashSet<>();
 
@@ -341,7 +346,8 @@ final class Recs {
         synchronized (categoryPicks) {
             List<Pick> have = categoryPicks.get(key);
             Long at = categoryAt.get(key);
-            boolean stale = at == null || System.currentTimeMillis() - at > LIST_EVERY;
+            String catDay = categoryDay.get(key);
+            boolean stale = at == null || System.currentTimeMillis() - at > LIST_EVERY || !day(0).equals(catDay);
             if (stale && categoryLoading.add(key)) catIo.execute(() -> fetchCategory(id, kind, key));
             return have == null ? new ArrayList<>() : new ArrayList<>(have);
         }
@@ -447,19 +453,27 @@ final class Recs {
                     q = q.replace("@-150", day(-150)).replace("@+0", day(0)).replace("@+120", day(120));
                     String without = !Prefs.noKids() ? "10763,10764,10767" : anime ? "10751,10762" : "16,10751,10762,10763,10764,10767";
                     for (int no : blockedIds(kind)) if (!(anime && no == 16)) without += "," + no;   // genres blocked in Settings (one parameter: two made TMDB answer 400)
-                    String url = "/discover/" + kind + "?language=" + lang() + "&watch_region=" + region + "&include_adult=false&sort_by=popularity.desc"
-                            + (q.contains("vote_count") ? "" : "&vote_count.gte=" + (kind.equals("movie") ? 150 : 60))
-                            + "&without_genres=" + without
-                            + (trailers || q.contains("release_date") || q.contains("air_date") ? "" : kind.equals("movie") ? "&primary_release_date.gte=2015-01-01" : "&first_air_date.gte=2018-01-01")   // a second date filter of the same name made TMDB answer 400 (Novidades)
-                            + "&" + q.replace("|", "%7C");
-                    JSONArray r = get(url).getJSONArray("results");
-                    for (int i = 0; i < r.length(); i++) { found.add(r.getJSONObject(i)); kinds.add(kind); }
+                    int maxPages = trailers ? 2 : 1;
+                    for (int pg = 1; pg <= maxPages; pg++) {
+                        String url = "/discover/" + kind + "?language=" + lang() + "&watch_region=" + region + "&include_adult=false&sort_by=popularity.desc"
+                                + "&page=" + pg
+                                + (q.contains("vote_count") ? "" : "&vote_count.gte=" + (kind.equals("movie") ? 150 : 60))
+                                + "&without_genres=" + without
+                                + (trailers || q.contains("release_date") || q.contains("air_date") ? "" : kind.equals("movie") ? "&primary_release_date.gte=2015-01-01" : "&first_air_date.gte=2018-01-01")   // a second date filter of the same name made TMDB answer 400 (Novidades)
+                                + "&" + q.replace("|", "%7C");
+                        JSONArray r = get(url).getJSONArray("results");
+                        for (int i = 0; i < r.length(); i++) { found.add(r.getJSONObject(i)); kinds.add(kind); }
+                    }
                 }
             }
-            // Movies and shows by popularity, the 10 most watched (no kids or family titles, nothing without a photo).
+            // Movies and shows by popularity (for trailers, rotate daily among top candidates so they vary each day).
             List<Integer> order = new ArrayList<>();
             for (int i = 0; i < found.size(); i++) order.add(i);
             order.sort((a, b) -> Double.compare(found.get(b).optDouble("popularity"), found.get(a).optDouble("popularity")));
+            if (trailers && order.size() > 1) {
+                int pool = Math.min(order.size(), 28);
+                java.util.Collections.shuffle(order.subList(0, pool), new java.util.Random(daySeed() ^ 0x54524149L));
+            }
             List<Pick> out = new ArrayList<>();
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (int i : order) {
@@ -486,6 +500,7 @@ final class Recs {
                 } catch (Exception e) {
                     continue;
                 }
+                if (!trailers && !p.watchable) continue;   // still only in cinemas: keep out of Top 10 / watchable lists
                 if (trailers) {   // coming soon: the trailer plays in SmartTube (YouTube)
                     p.trailer = trailerOf(p);
                     if (p.trailer == null) continue;
@@ -505,6 +520,7 @@ final class Recs {
                 categoryPicks.put(key, out);
                 categoryFailed.remove(key);
                 categoryAt.put(key, System.currentTimeMillis());
+                categoryDay.put(key, day(0));
             }
             notifyListeners();
         } catch (Exception e) {
@@ -547,6 +563,14 @@ final class Recs {
 
     private boolean hasImage(Pick p) {
         return p.backdrop != null && imageFile(p).exists();
+    }
+
+    private boolean imageCoolingDown(String path) {
+        if (path == null) return true;
+        synchronized (images) {
+            Long failed = imageFailedAt.get(path);
+            return failed != null && System.currentTimeMillis() - failed < 600_000L;
+        }
     }
 
     private File imageFile(Pick p) {
@@ -693,9 +717,11 @@ final class Recs {
         if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
         int p = period(now);
         boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
-                || !listLanguage.equals(Ui.language);
+                || !listLanguage.equals(Ui.language) || !day(0).equals(listDay);
         boolean missing = false;
-        for (Pick pick : wanted()) missing |= !pick.detailed || !hasImage(pick);
+        for (Pick pick : wanted()) {
+            missing |= !pick.detailed || (!hasImage(pick) && !imageCoolingDown(pick.backdrop));
+        }
         if (!stale && !missing) return;
         keyStamp = stamp;
         fetching = true;
@@ -709,7 +735,14 @@ final class Recs {
                     tried++;
                     try {
                         if (!pick.detailed) fetchDetails(pick);
-                        if (pick.pkg != null) download(pick.backdrop);
+                        if (pick.pkg != null && !imageCoolingDown(pick.backdrop)) {
+                            try {
+                                download(pick.backdrop);
+                            } catch (IOException imgErr) {
+                                synchronized (images) { imageFailedAt.put(pick.backdrop, System.currentTimeMillis()); }
+                                throw imgErr;
+                            }
+                        }
                     } catch (Exception e) {
                         failures++;
                         last = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -940,52 +973,114 @@ final class Recs {
             listLanguage = Ui.language;
             return;
         }
-        // 1. Trending this week (TMDB goes by what people are watching and searching for right now), only what is
-        //    on one of the TV's services: the details say where (and are then ready).
+        // 1. Trending today/week + 2. Diverse discovery pool across multiple pages (rotated daily so each day brings fresh titles).
+        java.util.Set<String> recent = recentShown();
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
         for (String kind : new String[] {"movie", "tv"}) {
             JSONArray hot = get("/trending/" + kind + "/day?language=" + lang()).getJSONArray("results");
-            JSONArray week = get("/trending/" + kind + "/week?language=" + lang() + "&page=1").getJSONArray("results");
-            for (int i = 0; i < week.length(); i++) hot.put(week.getJSONObject(i));
-            List<Pick> candidates = new ArrayList<>();
-            for (int i = 0; i < hot.length() && candidates.size() < 20; i++) {
-                JSONObject o = hot.getJSONObject(i);
-                if (good(o, 6.8, 150) && !blocked(o, kind)) add(candidates, o, kind);   // only well-rated, no kids/family/reality/talk
+            for (int pg = 1; pg <= 2; pg++) {
+                JSONArray week = get("/trending/" + kind + "/week?language=" + lang() + "&page=" + pg).getJSONArray("results");
+                for (int i = 0; i < week.length(); i++) hot.put(week.getJSONObject(i));
             }
+            List<Pick> candidates = new ArrayList<>();
+            java.util.Set<String> cSeen = new java.util.HashSet<>();
+            for (int i = 0; i < hot.length(); i++) {
+                JSONObject o = hot.getJSONObject(i);
+                if (good(o, 6.8, 150) && !blocked(o, kind)) {
+                    List<Pick> tmp = new ArrayList<>();
+                    add(tmp, o, kind);
+                    if (!tmp.isEmpty() && cSeen.add(key(tmp.get(0))) && !Tmdb.isSeen(context, kind, tmp.get(0).id)) {
+                        candidates.add(tmp.get(0));
+                    }
+                }
+            }
+            java.util.Collections.shuffle(candidates, new java.util.Random(daySeed() ^ (kind.equals("movie") ? 11L : 23L)));
+            // Titles not shown in the last 3 days come first.
+            candidates.sort((a, b) -> Boolean.compare(recent.contains(key(a)), recent.contains(key(b))));
+            List<Pick> target = kind.equals("movie") ? hotMovies : hotShows;
             for (Pick pick : candidates) {
+                if (target.size() >= 14) break;
                 try {
                     fetchDetails(pick);
                 } catch (Exception e) {
                     continue;
                 }
-                if (pick.pkg != null) (kind.equals("movie") ? hotMovies : hotShows).add(pick);
+                if (pick.pkg != null && pick.watchable) target.add(pick);
             }
         }
-        // 2. Recent releases on the TV's services: movies from the past year and shows with a new episode in the
-        //    past 3 months.
+        // 2. Recent & acclaimed releases on the TV's services across rotating pages (prevents showing the exact same 10 series every day).
         StringBuilder noMovie = new StringBuilder("10751,16,10402"), noShow = new StringBuilder("16,10762,10751,10763,10764,10767");
         for (int no : blockedIds("movie")) noMovie.append(',').append(no);   // genres blocked in Settings also leave the new releases
         for (int no : blockedIds("tv")) noShow.append(',').append(no);
-        JSONArray movies = get("/discover/movie?vote_count.gte=300&vote_average.gte=7&without_genres=" + noMovie + "&primary_release_date.gte=" + day(-365)
-                + "&primary_release_date.lte=" + day(0) + common).getJSONArray("results");
-        JSONArray shows = get("/discover/tv?vote_count.gte=100&vote_average.gte=7.2&without_genres=" + noShow + "&first_air_date.gte=2016-01-01&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0)
-                + common).getJSONArray("results");
+        int pOffset = (int) (Math.abs(daySeed()) % 3);   // rotates pages 1..3 daily
         List<Pick> newMovies = new ArrayList<>(), newShows = new ArrayList<>();
-        for (int i = 0; i < movies.length(); i++) if (!blocked(movies.getJSONObject(i), "movie")) add(newMovies, movies.getJSONObject(i), "movie");
-        for (int i = 0; i < shows.length(); i++) if (!blocked(shows.getJSONObject(i), "tv")) add(newShows, shows.getJSONObject(i), "tv");
-        // Titles in the TV's language first in each group (a stable sort keeps TMDB's order among them): a row of
-        // originals in other scripts reads like an error. In English almost everything already has its title.
-        if (!Ui.en) {
-            for (List<Pick> group : java.util.Arrays.asList(hotMovies, hotShows, newMovies, newShows)) {
-                group.sort((a, b) -> Boolean.compare(b.localized, a.localized));
+        java.util.Set<String> mSeen = new java.util.HashSet<>(), sSeen = new java.util.HashSet<>();
+        for (int pg : new int[] {1 + pOffset, 1 + ((pOffset + 1) % 3)}) {
+            JSONArray movies = get("/discover/movie?vote_count.gte=250&vote_average.gte=6.9&without_genres=" + noMovie
+                    + "&primary_release_date.gte=" + day(-540) + "&primary_release_date.lte=" + day(0) + "&page=" + pg + common).getJSONArray("results");
+            for (int i = 0; i < movies.length(); i++) {
+                JSONObject o = movies.getJSONObject(i);
+                if (!blocked(o, "movie") && !Tmdb.isSeen(context, "movie", o.optInt("id"))) {
+                    List<Pick> tmp = new ArrayList<>();
+                    add(tmp, o, "movie");
+                    if (!tmp.isEmpty() && mSeen.add(key(tmp.get(0)))) newMovies.add(tmp.get(0));
+                }
+            }
+            JSONArray shows = get("/discover/tv?vote_count.gte=80&vote_average.gte=7.0&without_genres=" + noShow
+                    + "&first_air_date.gte=2017-01-01&air_date.gte=" + day(-180) + "&air_date.lte=" + day(0) + "&page=" + pg + common).getJSONArray("results");
+            for (int i = 0; i < shows.length(); i++) {
+                JSONObject o = shows.getJSONObject(i);
+                if (!blocked(o, "tv") && !Tmdb.isSeen(context, "tv", o.optInt("id"))) {
+                    List<Pick> tmp = new ArrayList<>();
+                    add(tmp, o, "tv");
+                    if (!tmp.isEmpty() && sSeen.add(key(tmp.get(0)))) newShows.add(tmp.get(0));
+                }
             }
         }
-        // Trending first, then the new releases; movies and shows alternating, without repeats, up to 24.
+        // Also mix in top-rated titles on the user's services for deeper variety.
+        try {
+            int topPg = 1 + (int) (Math.abs(daySeed() / 7) % 3);
+            JSONArray topM = get("/discover/movie?vote_count.gte=1200&vote_average.gte=7.6&without_genres=" + noMovie
+                    + "&primary_release_date.gte=2015-01-01&primary_release_date.lte=" + day(0) + "&page=" + topPg
+                    + common.replace("sort_by=popularity.desc", "sort_by=vote_average.desc")).getJSONArray("results");
+            for (int i = 0; i < topM.length(); i++) {
+                JSONObject o = topM.getJSONObject(i);
+                if (!blocked(o, "movie") && !Tmdb.isSeen(context, "movie", o.optInt("id"))) {
+                    List<Pick> tmp = new ArrayList<>();
+                    add(tmp, o, "movie");
+                    if (!tmp.isEmpty() && mSeen.add(key(tmp.get(0)))) newMovies.add(tmp.get(0));
+                }
+            }
+            JSONArray topS = get("/discover/tv?vote_count.gte=500&vote_average.gte=7.8&without_genres=" + noShow
+                    + "&first_air_date.gte=2016-01-01&page=" + topPg
+                    + common.replace("sort_by=popularity.desc", "sort_by=vote_average.desc")).getJSONArray("results");
+            for (int i = 0; i < topS.length(); i++) {
+                JSONObject o = topS.getJSONObject(i);
+                if (!blocked(o, "tv") && !Tmdb.isSeen(context, "tv", o.optInt("id"))) {
+                    List<Pick> tmp = new ArrayList<>();
+                    add(tmp, o, "tv");
+                    if (!tmp.isEmpty() && sSeen.add(key(tmp.get(0)))) newShows.add(tmp.get(0));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        java.util.Collections.shuffle(newMovies, new java.util.Random(daySeed() ^ 0x4D4F56L));
+        java.util.Collections.shuffle(newShows, new java.util.Random(daySeed() ^ 0x534857L));
+        // Titles in the TV's language first, and titles not shown in the last 3 days prioritized.
+        for (List<Pick> group : java.util.Arrays.asList(hotMovies, hotShows, newMovies, newShows)) {
+            group.sort((a, b) -> {
+                int rec = Boolean.compare(recent.contains(key(a)), recent.contains(key(b)));
+                if (rec != 0) return rec;
+                return Ui.en ? 0 : Boolean.compare(b.localized, a.localized);
+            });
+        }
+        // Trending + fresh discoveries interleaved, without repeats, up to 30.
         List<Pick> list = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
-        alternate(list, seen, hotMovies, hotShows, 24);
-        alternate(list, seen, newMovies, newShows, 24);
+        alternate(list, seen, hotMovies, hotShows, 14);
+        alternate(list, seen, newMovies, newShows, 30);
         if (list.isEmpty()) throw new IOException("TMDB returned no recommendations");
+        rememberShown(list);
         synchronized (asked) {
             asked.clear();
         }
@@ -994,6 +1089,7 @@ final class Recs {
         period = p;
         listAt = System.currentTimeMillis();
         listLanguage = Ui.language;
+        listDay = day(0);
     }
 
     /** Language of titles and genres; the services come from the region. */
@@ -1011,6 +1107,41 @@ final class Recs {
         for (int i = 0; i < Math.max(a.size(), b.size()) && out.size() < max; i++) {
             if (i < a.size() && seen.add(key(a.get(i)))) out.add(a.get(i));
             if (i < b.size() && out.size() < max && seen.add(key(b.get(i)))) out.add(b.get(i));
+        }
+    }
+
+    private static long daySeed() {
+        Calendar cal = Calendar.getInstance();
+        return cal.get(Calendar.YEAR) * 1000L + cal.get(Calendar.DAY_OF_YEAR);
+    }
+
+    private java.util.Set<String> recentShown() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            JSONObject o = new JSONObject(cache.getString("recentShown", "{}"));
+            String cutoff = day(-3);
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (o.optString(k, "").compareTo(cutoff) >= 0) out.add(k);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void rememberShown(List<Pick> list) {
+        try {
+            JSONObject o = new JSONObject(cache.getString("recentShown", "{}"));
+            String today = day(0), cutoff = day(-3);
+            JSONObject clean = new JSONObject();
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                String k = it.next();
+                String d = o.optString(k, "");
+                if (d.compareTo(cutoff) >= 0) clean.put(k, d);
+            }
+            for (int i = 0; i < Math.min(10, list.size()); i++) clean.put(key(list.get(i)), today);
+            cache.edit().putString("recentShown", clean.toString()).apply();
+        } catch (Exception ignored) {
         }
     }
 
@@ -1036,10 +1167,12 @@ final class Recs {
 
     /** Genre, runtime (or seasons) and the service it's on, among the ones the TV has. */
     private void fetchDetails(Pick p) throws Exception {
+        String append = "watch/providers,images" + ("movie".equals(p.kind) ? ",release_dates" : "");
         JSONObject o = get("/" + p.kind + "/" + p.id
-                + "?language=" + lang() + "&append_to_response=watch/providers,images&include_image_language=null," + Ui.language + ",en");
+                + "?language=" + lang() + "&append_to_response=" + append + "&include_image_language=null," + Ui.language + ",en");
         p.title = title(p, o);
         p.overview = o.optString("overview", "").trim();
+        p.watchable = isWatchableAtHome(p, o);
         String[] best = bestBackdrops(o.optJSONObject("images"));
         if (best[0] != null) p.backdrop = best[0];
         p.backdropB = best[1];
@@ -1082,6 +1215,47 @@ final class Recs {
         if (p.app != null) parts.add(SERVICE_NAME.containsKey(p.app) ? SERVICE_NAME.get(p.app) : p.app);
         p.meta = String.join(" · ", parts);
         p.detailed = true;
+    }
+
+    /**
+     * True if a movie is actually watchable at home (has streaming/rent/buy providers in the region, or a digital/
+     * physical/TV release date <= today, or is older than 75 days). Filters out movies currently only in theaters.
+     */
+    private static boolean isWatchableAtHome(Pick p, JSONObject o) {
+        if (!"movie".equals(p.kind)) return true;
+        JSONObject wp = o.optJSONObject("watch/providers");
+        JSONObject br = wp == null ? null : wp.optJSONObject("results") == null ? null : wp.optJSONObject("results").optJSONObject(Tmdb.region());
+        if (br != null) {
+            for (String kind : new String[] {"flatrate", "free", "ads", "rent", "buy"}) {
+                JSONArray arr = br.optJSONArray(kind);
+                if (arr != null && arr.length() > 0) return true;
+            }
+        }
+        String today = day(0), theaterCutoff = day(-75);
+        JSONObject rd = o.optJSONObject("release_dates");
+        JSONArray results = rd == null ? null : rd.optJSONArray("results");
+        boolean hasRecentTheatrical = false;
+        if (results != null) {
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String iso = r.optString("iso_3166_1");
+                if (!Tmdb.region().equals(iso) && !"US".equals(iso)) continue;
+                JSONArray dates = r.optJSONArray("release_dates");
+                for (int j = 0; dates != null && j < dates.length(); j++) {
+                    JSONObject d = dates.optJSONObject(j);
+                    if (d == null) continue;
+                    int type = d.optInt("type");
+                    String dt = d.optString("release_date", "");
+                    if (dt.length() >= 10) dt = dt.substring(0, 10);
+                    if (type >= 4 && dt.length() == 10 && dt.compareTo(today) <= 0) return true;   // Digital / Physical / TV
+                    if (type <= 3 && dt.length() == 10 && dt.compareTo(theaterCutoff) >= 0) hasRecentTheatrical = true;
+                }
+            }
+        }
+        String rel = o.optString("release_date", "");
+        if (hasRecentTheatrical || (rel.length() == 10 && rel.compareTo(theaterCutoff) >= 0)) return false;
+        return true;
     }
 
     /** A title reads in the TV's language when it is the work's own language or TMDB has a translation of it. */
@@ -1336,7 +1510,7 @@ final class Recs {
                         .put("detailed", p.detailed));
             }
             cache.edit().putString("picks", a.toString()).putInt("period", period).putLong("listAt", listAt)
-                    .putString("language", listLanguage)
+                    .putString("language", listLanguage).putString("listDay", listDay)
                     .putLong("keyStamp", keyStamp).putInt("version", CACHE_VERSION).apply();
         } catch (Exception ignored) {
         }

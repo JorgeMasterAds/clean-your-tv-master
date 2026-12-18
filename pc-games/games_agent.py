@@ -37,7 +37,7 @@ DEFAULTS = {
     "token": "",
     "game_dirs": [],             # added to every <drive>:\Games folder found
     "exclude": ["vortex", "uninstall", "desinstalar", "overwolf", "optiscaler", "setup", "redist", "dlss",
-                "riot client", "rockstar games launcher"],
+                "riot client", "rockstar games launcher", "launcherpatcher"],
     "tv_monitor": "",            # the TV's monitor id (e.g. "TOL2881"): the game plays only on it, then the screens come back
     "before_launch": "",         # optional: a shortcut or program run first (e.g. switch the PC's output to the TV)
     "covers": {},                # "Game name": "https://... or C:\\path\\cover.jpg"
@@ -146,7 +146,7 @@ $out | ConvertTo-Json -Compress
 """
     flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags, timeout=120)
     text = r.stdout.strip()
     if not text:
         return []
@@ -161,7 +161,8 @@ def pretty(name):
 
 
 def norm(name):
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    n = re.sub(r"[^a-z0-9]", "", name.lower())
+    return re.sub(r"^gta(?=[a-z0-9])", "grandtheftauto", n)
 
 
 def steam_libraries():
@@ -380,7 +381,9 @@ ART = os.path.join(HOME, "game-art")
 ART_OWN = os.path.join(HOME, "game-art-own")
 PLAYED = os.path.join(HOME, "games-played.json")
 PLAYTIME = os.path.join(HOME, "games-time.json")      # seconds played, counted for games opened from the TV
+SESSIONS = os.path.join(HOME, "games-sessions.json")  # list of play sessions: {id, name, start, end, sec}
 TRAILERS = os.path.join(HOME, "games-trailer.json")   # game id -> YouTube id of its trailer
+DATA_LOCK = threading.Lock()
 
 
 def make_art(g, cfg):
@@ -454,47 +457,138 @@ def read_file(path):
 
 
 def played_on_tv():
-    try:
-        with open(PLAYED, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    with DATA_LOCK:
+        try:
+            with open(PLAYED, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
 
 
 def mark_played(g):
-    d = played_on_tv()
-    d[g["id"]] = int(time.time())
-    try:
-        save_json_file(PLAYED, d)
-    except OSError as e:
-        log("played: %s" % e)
+    with DATA_LOCK:
+        try:
+            with open(PLAYED, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = {}
+        d[g["id"]] = int(time.time())
+        try:
+            save_json_file(PLAYED, d)
+        except OSError as e:
+            log("played: %s" % e)
 
 
-def read_json(path):
+def _read_json_unlocked(path, default=None):
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     except OSError:
-        return {}
+        return {} if default is None else default
     except ValueError:   # damaged: kept aside so the next save doesn't wipe the history for good
         try:
             os.replace(path, path + ".com-erro")
         except OSError:
             pass
-        return {}
+        return {} if default is None else default
+
+
+def read_json(path, default=None):
+    with DATA_LOCK:
+        return _read_json_unlocked(path, default)
 
 
 def write_json(path, d):
+    with DATA_LOCK:
+        try:
+            save_json_file(path, d)
+        except OSError as e:
+            log("%s: %s" % (os.path.basename(path), e))
+
+
+def _seed_sessions_from_log():
+    """One-time import of historical sessions from games-agent.log so the calendar starts populated."""
+    if os.path.exists(SESSIONS) or not os.path.exists(LOG):
+        return []
+    import datetime
+    cfg = load_config()
+    renames = cfg.get("names", {})
+    titles = cfg.get("titles", {})
+    sessions = []
+    active = {}   # game_name -> start_ts
     try:
-        save_json_file(path, d)
-    except OSError as e:
-        log("%s: %s" % (os.path.basename(path), e))
+        with open(LOG, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.+)$", line.strip())
+                if not m:
+                    continue
+                try:
+                    ts = int(datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp())
+                except ValueError:
+                    continue
+                msg = m.group(2)
+                if msg.startswith("launch "):
+                    gname = msg[7:].split(" -> ")[0].strip()
+                    active[gname] = ts
+                elif msg.startswith("game closed: "):
+                    gname = msg[13:].strip()
+                    t0 = active.pop(gname, None)
+                    if t0 and 30 <= ts - t0 <= 16 * 3600:
+                        canon = renames.get(gname, gname)
+                        gid = norm(canon)
+                        sessions.append({
+                            "id": gid,
+                            "name": titles.get(canon, canon),
+                            "start": t0,
+                            "end": ts,
+                            "sec": int(ts - t0),
+                        })
+                elif msg.startswith("start failed: ") or msg.startswith("listening on "):
+                    active.clear()
+    except OSError:
+        return []
+    if sessions:
+        try:
+            save_json_file(SESSIONS, sessions)
+        except OSError:
+            pass
+    return sessions
 
 
-def add_playtime(g, seconds):
-    d = read_json(PLAYTIME)
-    d[g["id"]] = int(d.get(g["id"], 0) + max(0, seconds))
-    write_json(PLAYTIME, d)
+def read_sessions():
+    with DATA_LOCK:
+        data = _read_json_unlocked(SESSIONS, default=None)
+        if isinstance(data, list):
+            return data
+    return _seed_sessions_from_log()
+
+
+def add_playtime(g, seconds, start_ts=None, end_ts=None):
+    sec = max(0, int(round(seconds)))
+    with DATA_LOCK:
+        d = _read_json_unlocked(PLAYTIME)
+        d[g["id"]] = int(d.get(g["id"], 0) + sec)
+        try:
+            save_json_file(PLAYTIME, d)
+        except OSError as e:
+            log("games-time.json: %s" % e)
+        if sec >= 30:
+            sess = _read_json_unlocked(SESSIONS, default=[])
+            if not isinstance(sess, list):
+                sess = []
+            now_ts = int(end_ts or time.time())
+            s_ts = int(start_ts or (now_ts - sec))
+            sess.append({
+                "id": g["id"],
+                "name": g["name"],
+                "start": s_ts,
+                "end": now_ts,
+                "sec": sec,
+            })
+            try:
+                save_json_file(SESSIONS, sess[-2000:])   # keep up to 2000 sessions
+            except OSError as e:
+                log("games-sessions.json: %s" % e)
 
 
 def steam_playtime():
@@ -506,14 +600,53 @@ def steam_playtime():
     return out
 
 
-def hours_played(items):
-    """Each game's hours: Steam's playtime, or the time counted when it was opened from the TV."""
+def seconds_played(items):
+    """Each game's seconds: Steam's playtime, or the time counted when it was opened from the TV."""
     mine, steam = read_json(PLAYTIME), steam_playtime()
     out = {}
     for g in items:
-        sec = max(mine.get(g["id"], 0), steam.get(g.get("steam") or "", 0) * 60)
-        out[g["id"]] = round(sec / 3600, 1)
+        out[g["id"]] = int(max(mine.get(g["id"], 0), steam.get(g.get("steam") or "", 0) * 60))
     return out
+
+
+def hours_played(items):
+    return {gid: round(sec / 3600, 1) for gid, sec in seconds_played(items).items()}
+
+
+def build_stats(items, cfg):
+    """Metrics and calendar data by day (YYYY-MM-DD) for the TV's Games Calendar screen."""
+    sessions = read_sessions()
+    titles = cfg.get("titles", {})
+    name_by_id = {g["id"]: titles.get(g["name"], g["name"]) for g in items}
+    by_game = {}
+    days = {}
+    total_sec = 0
+    for s in sessions:
+        gid = s.get("id", "")
+        sec = int(s.get("sec", 0))
+        start = int(s.get("start", 0))
+        if not gid or sec <= 0 or start <= 0:
+            continue
+        gname = name_by_id.get(gid) or titles.get(s.get("name", ""), s.get("name", gid))
+        total_sec += sec
+        bg = by_game.setdefault(gid, {"id": gid, "name": gname, "sec": 0, "sessions": 0, "last": 0})
+        bg["sec"] += sec
+        bg["sessions"] += 1
+        bg["last"] = max(bg["last"], start)
+        day_key = time.strftime("%Y-%m-%d", time.localtime(start))
+        d = days.setdefault(day_key, {"sec": 0, "sessions": []})
+        d["sec"] += sec
+        d["sessions"].append({"id": gid, "name": gname, "start": start, "sec": sec})
+    for d in days.values():
+        d["sessions"].sort(key=lambda x: x["start"])
+    ranking = sorted(by_game.values(), key=lambda x: (-x["sec"], -x["last"]))
+    return {
+        "total_sec": total_sec,
+        "total_sessions": sum(x["sessions"] for x in ranking),
+        "days_played": len(days),
+        "by_game": ranking,
+        "days": days,
+    }
 
 
 def trailer(g, cfg):
@@ -759,7 +892,7 @@ def tv_sound(tv_monitor):
         log("audio: %s" % e)
 
 
-RUN = {"state": "idle", "game": "", "error": "", "at": 0, "gen": 0}
+RUN = {"state": "idle", "game": "", "error": "", "at": 0, "gen": 0, "extra_dirs": [], "extra_exes": []}
 
 
 POPUPS = ("clickmonitorddc",)   # tools whose on-screen notice pops up when the screens switch, over the game
@@ -866,7 +999,8 @@ def watch_until_closed(g, cfg, t0, gen=None):
         return   # another game was opened meanwhile: it owns the screens now
     log("game closed: %s" % g["name"])
     RUN.update(state="closed")   # first: the TV leaves the PC's input and goes Home while the screens come back
-    add_playtime(g, time.time() - t0 - 4)   # minus the last checks after it closed
+    now = time.time()
+    add_playtime(g, now - t0 - 4, start_ts=t0, end_ts=now)   # minus the last checks after it closed
     restore_screens(gen)
 
 
@@ -878,10 +1012,48 @@ def start_failed(g, why, gen=None):
     restore_screens(gen)
 
 
-def launch(g, cfg, screen=""):
+def wake_tv(cfg):
+    """Sends Wake-on-LAN to the TV and, if ADB is reachable, wakes the screen so HDMI switches cleanly."""
+    mac = re.sub(r"[^0-9a-fA-F]", "", cfg.get("tv_mac", ""))
+    if len(mac) == 12:
+        try:
+            pkt = b"\xff" * 6 + bytes.fromhex(mac) * 16
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.sendto(pkt, ("255.255.255.255", 9))
+            s.close()
+        except OSError as e:
+            log("wake_tv wol: %s" % e)
+    ip = cfg.get("tv_ip", "").strip()
+    adb = r"D:\Claude\_tools\android-build\android-sdk\platform-tools\adb.exe"
+    if ip and os.path.exists(adb):
+        hide = 0x08000000
+        target = ip if ":" in ip else ip + ":5555"
+        for _ in range(3):
+            try:
+                r = subprocess.run([adb, "connect", target], capture_output=True, text=True,
+                                   creationflags=hide, timeout=4)
+                if "connected" in (r.stdout + r.stderr).lower():
+                    subprocess.run([adb, "-s", target, "shell", "input", "keyevent", "KEYCODE_WAKEUP"],
+                                   capture_output=True, creationflags=hide, timeout=4)
+                    hdmi_uri = cfg.get("tv_hdmi_uri", "").strip()
+                    if hdmi_uri:
+                        subprocess.run([adb, "-s", target, "shell", "am", "start", "-a",
+                                        "android.intent.action.VIEW", "-d", hdmi_uri],
+                                       capture_output=True, creationflags=hide, timeout=4)
+                    break
+            except Exception:
+                pass
+            time.sleep(2)
+
+
+def launch(g, cfg, screen="", extra_dirs=(), extra_exes=()):
     with RESTORE_LOCK:   # a restore already under way finishes first, then every older watcher stands down
         gen = RUN.get("gen", 0) + 1
-        RUN.update(state="starting", game=g["name"], error="", at=time.time(), gen=gen)
+        RUN.update(state="starting", game=g["name"], error="", at=time.time(), gen=gen,
+                   extra_dirs=list(extra_dirs), extra_exes=list(extra_exes))
+    if cfg.get("tv_mac") or cfg.get("tv_ip"):
+        threading.Thread(target=wake_tv, args=(cfg,), daemon=True).start()
     # The TV says which PC screen is its own (Settings › Tela do computador); else the PC's "tv_monitor".
     cfg = dict(cfg, tv_monitor="" if screen == "none" else screen or cfg.get("tv_monitor", ""))
     if cfg.get("tv_monitor"):
@@ -916,18 +1088,25 @@ def launch(g, cfg, screen=""):
 
 # MARK: - Controller shortcut: hold View + Menu to close the game and put the screens back
 
-PAD_BUTTONS = {"back": 0x0020, "view": 0x0020, "start": 0x0010, "menu": 0x0010, "lb": 0x0100, "rb": 0x0200,
+PAD_BUTTONS = {"back": 0x0020, "view": 0x0020, "select": 0x0020, "start": 0x0010, "menu": 0x0010,
+               "lb": 0x0100, "rb": 0x0200, "lt": 0x10000, "rt": 0x20000,
                "ls": 0x0040, "rs": 0x0080, "a": 0x1000, "b": 0x2000, "x": 0x4000, "y": 0x8000,
                "up": 0x0001, "down": 0x0002, "left": 0x0004, "right": 0x0008}
+
+GI_MAP = ((0x0001, 0x0010), (0x0002, 0x0020), (0x0004, 0x1000), (0x0008, 0x2000),
+          (0x0010, 0x4000), (0x0020, 0x8000), (0x0040, 0x0001), (0x0080, 0x0002),
+          (0x0100, 0x0004), (0x0200, 0x0008), (0x0400, 0x0100), (0x0800, 0x0200),
+          (0x1000, 0x0040), (0x2000, 0x0080))
 
 
 def game_pids(cfg):
     import displays
-    dirs = game_dirs(cfg)
+    dirs = game_dirs(cfg) + [os.path.normcase(os.path.normpath(d)) for d in RUN.get("extra_dirs", []) if d]
+    exes = {os.path.normcase(os.path.normpath(e)) for e in RUN.get("extra_exes", []) if e}
     out = []
     for pid, path in displays.processes():
         n = os.path.normcase(path)
-        if any(n.startswith(d + "\\") for d in dirs) and not any(x in n for x in LAUNCHERS):
+        if n in exes or (any(n.startswith(d + "\\") for d in dirs) and not any(x in n for x in LAUNCHERS)):
             out.append(pid)
     return out
 
@@ -946,13 +1125,90 @@ def close_game(cfg):
     for pid in game_pids(cfg):
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], creationflags=hide, capture_output=True)
     time.sleep(1)
-    restore_screens()
     if RUN.get("state") in ("starting", "playing"):
         RUN.update(state="closed")
+    restore_screens()
+
+
+def _init_gameinput():
+    """Windows GameInput (GIP): reads modern Xbox / GameSir G7 Pro controllers even in the background."""
+    import ctypes
+
+    class GI_STATE(ctypes.Structure):
+        _fields_ = [("buttons", ctypes.c_uint32), ("lt", ctypes.c_float), ("rt", ctypes.c_float),
+                    ("lx", ctypes.c_float), ("ly", ctypes.c_float), ("rx", ctypes.c_float), ("ry", ctypes.c_float)]
+
+    class GI_RUMBLE(ctypes.Structure):
+        _fields_ = [("low", ctypes.c_float), ("high", ctypes.c_float), ("lt", ctypes.c_float), ("rt", ctypes.c_float)]
+
+    try:
+        dll = ctypes.WinDLL("GameInput")
+        gi = ctypes.c_void_p()
+        if dll.GameInputCreate(ctypes.byref(gi)) != 0 or not gi.value:
+            return None, None
+        vt = ctypes.cast(gi, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32)(vt[21])(gi, 0)   # background input allowed
+        get_reading = ctypes.WINFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
+                                         ctypes.POINTER(ctypes.c_void_p))(vt[4])
+    except Exception as e:
+        log("pad: GameInput unavailable (%s)" % e)
+        return None, None
+
+    def read_bits():
+        rd = ctypes.c_void_p()
+        if get_reading(gi, 0x00040000, None, ctypes.byref(rd)) < 0 or not rd.value:
+            return 0
+        rvt = ctypes.cast(rd, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        rel = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(rvt[2])
+        try:
+            gs = GI_STATE()
+            if not ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(GI_STATE))(rvt[21])(rd, ctypes.byref(gs)):
+                return 0
+            b = 0
+            for gbit, xbit in GI_MAP:
+                if gs.buttons & gbit:
+                    b |= xbit
+            if gs.lt >= 0.35:
+                b |= 0x10000
+            if gs.rt >= 0.35:
+                b |= 0x20000
+            return b
+        finally:
+            rel(rd)
+
+    def buzz():
+        rd = ctypes.c_void_p()
+        if get_reading(gi, 0x00040000, None, ctypes.byref(rd)) < 0 or not rd.value:
+            return
+        rvt = ctypes.cast(rd, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        rel_rd = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(rvt[2])
+        dev = ctypes.c_void_p()
+        try:
+            ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(rvt[6])(rd, ctypes.byref(dev))
+            if dev.value:
+                dvt = ctypes.cast(dev, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                set_rumble = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(GI_RUMBLE))(dvt[10])
+                rel_dev = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(dvt[2])
+                try:
+                    set_rumble(dev, ctypes.byref(GI_RUMBLE(0.6, 0.6, 0.0, 0.0)))
+                    time.sleep(0.35)
+                    set_rumble(dev, ctypes.byref(GI_RUMBLE(0.0, 0.0, 0.0, 0.0)))
+                finally:
+                    rel_dev(dev)
+        finally:
+            rel_rd(rd)
+
+    return read_bits, buzz
+
+
+VK_MAP = {"ctrl": 0x11, "control": 0x11, "alt": 0x12, "menu": 0x12, "shift": 0x10,
+          "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74, "f6": 0x75,
+          "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
+          "f13": 0x7C, "f14": 0x7D, "f15": 0x7E, "f16": 0x7F}
 
 
 def watch_pad(cfg):
-    """Xbox-style controllers (XInput): the combo held for `pad_hold` seconds closes the game. Buzzes to confirm."""
+    """Xbox / GameSir controllers (XInput + GameInput) and keyboard combos: held for `pad_hold` seconds closes the game."""
     import ctypes
 
     class PAD(ctypes.Structure):
@@ -972,9 +1228,14 @@ def watch_pad(cfg):
             break
         except OSError:
             pass
-    if xi is None:
-        log("pad: no XInput")
+    gi_read, gi_buzz = _init_gameinput()
+    user32 = ctypes.windll.user32
+    key_combos = [[VK_MAP[k.lower()] for k in kc if k.lower() in VK_MAP] for kc in cfg.get("key_close", [])]
+    key_combos = [kc for kc in key_combos if kc]
+    if xi is None and gi_read is None and not key_combos:
+        log("pad: no XInput or GameInput")
         return
+
     def mask(names):
         m = 0
         for name in names:
@@ -983,23 +1244,54 @@ def watch_pad(cfg):
 
     # [mask, seconds held, what to do]; the most buttons first, so a bigger combo wins over one inside it.
     combos = []
-    if cfg.get("pad_close", ["view", "menu"]):
-        combos.append([mask(cfg.get("pad_close", ["view", "menu"])), float(cfg.get("pad_hold", 2)), None])
+    raw_close = cfg.get("pad_close", ["view", "menu"])
+    close_sets = raw_close if (raw_close and isinstance(raw_close[0], list)) else ([raw_close] if raw_close else [])
+    for cs in close_sets:
+        if mask(cs):
+            combos.append([mask(cs), float(cfg.get("pad_hold", 2)), None])
     for sc in cfg.get("pad_shortcuts", []):   # {"buttons": ["lb", "rb", "y"], "hold": 3, "run": "C:\...\x.lnk"}
         if sc.get("run") and mask(sc.get("buttons", [])):
             combos.append([mask(sc["buttons"]), float(sc.get("hold", 3)), sc["run"]])
     combos.sort(key=lambda c: (-bin(c[0]).count("1"), c[2] is not None))   # same buttons: closing the game comes first
-    since, fired, st = {}, set(), STATE()
+    since, fired, key_since, key_fired, st = {}, set(), {}, set(), STATE()
+    hold_sec = float(cfg.get("pad_hold", 2))
     while True:
         time.sleep(0.15)
+        for kn, vks in enumerate(key_combos):
+            if all(user32.GetAsyncKeyState(vk) & 0x8000 for vk in vks):
+                key_since.setdefault(kn, time.time())
+                if kn not in key_fired and time.time() - key_since[kn] >= hold_sec:
+                    key_fired.add(kn)
+                    log("pad: key combo closing game")
+                    try:
+                        if gi_buzz is not None:
+                            gi_buzz()
+                    except Exception:
+                        pass
+                    threading.Thread(target=close_game, args=(cfg,), daemon=True).start()
+            else:
+                key_since.pop(kn, None)
+                key_fired.discard(kn)
         pressed = {}
-        for i in range(4):
-            if xi.XInputGetState(i, ctypes.byref(st)) != 0:
-                continue
-            for n, (m, hold, run) in enumerate(combos):
-                if st.pad.buttons & m == m:
-                    pressed.setdefault(n, i)
-                    break
+        if xi is not None:
+            for i in range(4):
+                if xi.XInputGetState(i, ctypes.byref(st)) != 0:
+                    continue
+                b = int(st.pad.buttons) | (0x10000 if st.pad.lt >= 90 else 0) | (0x20000 if st.pad.rt >= 90 else 0)
+                for n, (m, hold, run) in enumerate(combos):
+                    if b & m == m:
+                        pressed.setdefault(n, i)
+                        break
+        if gi_read is not None:
+            try:
+                b = gi_read()
+                if b:
+                    for n, (m, hold, run) in enumerate(combos):
+                        if b & m == m:
+                            pressed.setdefault(n, "gi")
+                            break
+            except Exception:
+                pass
         for n in list(since):
             if n not in pressed:
                 since.pop(n, None)
@@ -1016,9 +1308,12 @@ def watch_pad(cfg):
                 if run is None:
                     continue
             try:
-                xi.XInputSetState(who, ctypes.byref(BUZZ(40000, 40000)))
-                time.sleep(0.35)
-                xi.XInputSetState(who, ctypes.byref(BUZZ(0, 0)))
+                if who == "gi" and gi_buzz is not None:
+                    gi_buzz()
+                elif xi is not None and isinstance(who, int):
+                    xi.XInputSetState(who, ctypes.byref(BUZZ(40000, 40000)))
+                    time.sleep(0.35)
+                    xi.XInputSetState(who, ctypes.byref(BUZZ(0, 0)))
             except Exception:
                 pass
             if run is None:
@@ -1067,15 +1362,34 @@ def handler(cfg):
             if u.path == "/api/games" and method == "GET":
                 items = games(cfg, fresh="fresh" in q)
                 played = last_played(cfg, items)
-                hours = hours_played(items)
+                secs = seconds_played(items)
                 items = sorted(items, key=lambda g: (-played.get(g["id"], 0), g["name"].lower()))   # latest played first
                 titles = cfg.get("titles", {})   # a name to show only ("Starfield 1080p" -> "Starfield"), the game stays the same
-                body = [{"id": g["id"], "name": titles.get(g["name"], g["name"]), "source": g["source"],
-                         "cover": bool(make_cover(g, cfg)),   # quick when cached; a new cover is made here
-                         "v": int(os.path.getmtime(cover_path(g))) if os.path.exists(cover_path(g)) else 0,
-                         "played": played.get(g["id"], 0), "hours": hours.get(g["id"], 0)}
-                        for g in items]
+                missing_covers = False
+                body = []
+                for g in items:
+                    cp = cover_path(g)
+                    has_cover = os.path.exists(cp) and os.path.getsize(cp) > 1000
+                    if not has_cover:
+                        missing_covers = True
+                    sec = secs.get(g["id"], 0)
+                    body.append({
+                        "id": g["id"],
+                        "name": titles.get(g["name"], g["name"]),
+                        "source": g["source"],
+                        "cover": has_cover,
+                        "v": int(os.path.getmtime(cp)) if has_cover else 0,
+                        "played": played.get(g["id"], 0),
+                        "hours": round(sec / 3600, 1),
+                        "minutes": int(round(sec / 60)),
+                        "seconds": sec,
+                    })
+                if missing_covers:
+                    threading.Thread(target=warm_covers, args=(cfg,), daemon=True).start()
                 return self.send(200, json.dumps(body, ensure_ascii=False).encode("utf-8"))
+            if u.path == "/api/stats" and method == "GET":
+                items = games(cfg)
+                return self.send(200, json.dumps(build_stats(items, cfg), ensure_ascii=False).encode("utf-8"))
             gid = (q.get("id") or [""])[0]
             g = next((x for x in games(cfg) if x["id"] == gid), None)
             if u.path == "/api/trailer" and method == "GET":
@@ -1109,6 +1423,36 @@ def handler(cfg):
             if u.path == "/api/restore" and method == "POST":
                 restore_screens()
                 return self.send(200, b'{"ok":true}')
+            if u.path == "/api/launch-local" and method == "POST":
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    return self.send(403, b'{"error":"forbidden"}')
+                length = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                path = os.path.abspath(data.get("path", ""))
+                if not path or not os.path.exists(path):
+                    return self.send(404, b'{"error":"file not found"}')
+                target = path
+                if path.lower().endswith(".lnk"):
+                    ps = '$l=(New-Object -ComObject WScript.Shell).CreateShortcut("%s");$l.TargetPath' % path.replace('"', '`"')
+                    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                                       creationflags=0x08000000, timeout=15)
+                    if r.stdout.strip():
+                        target = r.stdout.strip()
+                extra_dirs = [os.path.dirname(target)] if os.path.isfile(target) else []
+                extra_exes = [target] if target.lower().endswith(".exe") else []
+                name = pretty(os.path.splitext(os.path.basename(path))[0])
+                g_local = {"id": norm(name), "name": name, "launch": path}
+                RUN.update(state="starting", game=name, error="", at=time.time())
+
+                def go_local():
+                    try:
+                        launch(g_local, cfg, extra_dirs=extra_dirs, extra_exes=extra_exes)
+                        mark_played(g_local)
+                    except Exception as e:
+                        log("launch-local: %s" % e)
+
+                threading.Thread(target=go_local, daemon=True).start()
+                return self.send(200, json.dumps({"ok": True, "name": name}, ensure_ascii=False).encode("utf-8"))
             if u.path == "/api/launch" and method == "POST":
                 if not g:
                     return self.send(404, b'{"error":"no such game"}')

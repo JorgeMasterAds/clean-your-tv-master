@@ -65,10 +65,14 @@ public class GridActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setClipChildren(false);
-        content.setPadding(Math.round(96 * k), Math.round(64 * k), 0, Math.round(80 * k));
+        content.setPadding(Math.round(96 * k), Math.round(64 * k), Math.round(96 * k), Math.round(80 * k));
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView h = TvUi.text(this, k, 56, Ui.displaySemibold, TvUi.INK);
         h.setText(getIntent().getStringExtra(TITLE));
-        content.addView(h);
+        headerRow.addView(h, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        content.addView(headerRow);
         status = TvUi.text(this, k, 26, Ui.regular, TvUi.DIM);
         status.setPadding(0, Math.round(12 * k), 0, Math.round(6 * k));
         content.addView(status);
@@ -85,6 +89,9 @@ public class GridActivity extends Activity {
             grid = new TvUi.Grid(this, k, COLUMNS, open);
             grid.add(titles);
             boolean games = !titles.isEmpty() && "game".equals(titles.get(0).kind);
+            if (games) {
+                headerRow.addView(TvUi.button(this, k, Ui.tr("Histórico e métricas", "History & metrics"), v -> Games.openCalendar(this)));
+            }
             status.setText(games ? titles.size() + Ui.tr(" jogos · OK abre o jogo no PC e troca a TV para o PC", " games · OK opens it on the PC and switches the TV to it")
                     : titles.size() == 1 ? Ui.tr("1 título", "1 title") : titles.size() + Ui.tr(" títulos", " titles"));
         } else {

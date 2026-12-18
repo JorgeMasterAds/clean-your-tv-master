@@ -419,7 +419,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean running, tilesDirty, statusDirty, heroDirty, drawerDirty, gridDirty, motionDirty = true;
     /** On the hero: the focus is on the "Trailer" button under the title (↓ from the title, ↑ back). */
     private int extraFocus;   // beside Trailer: 0 = Trailer, 1 = Stremio, 2 = the streaming service (OK opens the title there)
-    private boolean trailerFocus, gameTrailerFocus;   // gameTrailerFocus: on the games dock, up goes to the game's Trailer button
+    private boolean trailerFocus, gameTrailerFocus;   // gameTrailerFocus: on the games dock, up goes to Trailer / History buttons
+    private int gameButtonIndex;   // 0 = Trailer, 1 = History & metrics
     private Paint trailerLabel;
     private boolean drawerWasMoving, idle;
     private long lastNanos, resumedAt, lastStep;
@@ -2853,6 +2854,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 break;
             case Z_GAMES:
                 if (dx != 0) {
+                    if (gameTrailerFocus) {
+                        int nextBtn = Math.max(0, Math.min(1, gameButtonIndex + (Ui.he ? -dx : dx)));
+                        if (nextBtn == gameButtonIndex) return;
+                        gameButtonIndex = nextBtn;
+                        heroDirty = true;
+                        break;
+                    }
                     if (gameItems.isEmpty()) return;
                     int step = gameIndex + (Ui.he ? -dx : dx);
                     int next = gameMoving ? Math.max(0, Math.min(gameItems.size() - 1, step)) : Math.floorMod(step, gameItems.size());   // the ends loop round (not while moving a game)
@@ -2867,12 +2875,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 } else if (gameMoving) {
                     return;
                 } else if (dy < 0 && !gameTrailerFocus && gameIndex < gameItems.size()) {
-                    gameTrailerFocus = true;   // up from the dock: the game's Trailer button
+                    gameTrailerFocus = true;   // up from the dock: Trailer / History buttons
+                    gameButtonIndex = 0;
                 } else if (dy < 0) {
                     gameTrailerFocus = false;
+                    gameButtonIndex = 0;
                     leaveGames();
                 } else if (gameTrailerFocus) {
                     gameTrailerFocus = false;  // down: back to the dock
+                    gameButtonIndex = 0;
                 } else {
                     return;
                 }
@@ -2997,7 +3008,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (gameIndex >= gameItems.size()) return;
             Games.Game g = gameItems.get(gameIndex);
             click.open();
-            if (gameTrailerFocus) Games.trailer(activity, g.id);
+            if (gameTrailerFocus && gameButtonIndex == 1) Games.openCalendar(activity);
+            else if (gameTrailerFocus) Games.trailer(activity, g.id);
             else Games.launch(activity, g.id, g.name);
             return;
         } else if (zone == Z_DRAWER) {
@@ -3954,10 +3966,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         if (focused && !trailerFocus) {   // on the buttons beside the title the hint is not needed
             String mode = Prefs.openIn(), service = Recs.serviceName(p);
-            String hint = trailerFocus && extraFocus == 1 && hasStremioButton(p) ? Ui.tr("OK para assistir no Stremio", "OK to watch in Stremio")
-                    : trailerFocus && extraFocus == 2 && hasServiceButton(p) ? Ui.tr("OK para assistir no ", "OK to watch on ") + Recs.serviceName(p)
-                    : trailerFocus && hasTrailerButton(p) ? Ui.tr("OK para ver o trailer", "OK to watch the trailer")
-                    : p.cont ? "OK para continuar no Stremio" : p.trailer != null ? "OK para ver o trailer"
+            String hint = p.cont ? "OK para continuar no Stremio" : p.trailer != null ? "OK para ver o trailer"
                     : "page".equals(mode) ? Ui.tr("OK para ver os detalhes", "OK for the details")
                     : "app".equals(mode) && !service.isEmpty() && !"Stremio".equals(service) ? Ui.tr("OK para assistir no ", "OK to watch on ") + service
                     : Ui.tr("OK para assistir no Stremio", "OK to watch in Stremio");
@@ -4016,11 +4025,25 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         String title = TextUtils.ellipsize(g.name, fitPaint, maxW, TextUtils.TruncateAt.END).toString();
         c.drawText(title, x - Ui.leftBearing(heroTitle, title), 470 * k, heroTitle);
         c.drawText(Games.about(g), x, 520 * k, heroMeta);
-        drawTrailerButton(c, x, 556 * k, gameTrailerFocus, Ui.tr("Trailer", "Trailer"));
+        float right = drawTrailerButton(c, x, 556 * k, gameTrailerFocus && gameButtonIndex == 0, Ui.tr("Trailer", "Trailer"));
+        right = drawPillButton(c, right + 16 * k, 556 * k, gameTrailerFocus && gameButtonIndex == 1, Ui.tr("Histórico", "History"));
         String hint = gameMoving ? Ui.tr("← → para mudar de lugar · OK para soltar", "← → to move · OK to drop")
-                : gameTrailerFocus ? Ui.tr("OK para ver o trailer", "OK to watch the trailer")
-                : Ui.tr("OK para jogar no PC · ↑ trailer", "OK to play on the PC · ↑ trailer");
-        c.drawText(hint, x + 190 * k, 583 * k + Ui.halfCap(heroHint), heroHint);
+                : gameTrailerFocus && gameButtonIndex == 1 ? Ui.tr("OK para ver o calendário e horas", "OK for calendar and hours")
+                : gameTrailerFocus ? Ui.tr("OK para ver o trailer · → histórico", "OK for trailer · → history")
+                : Ui.tr("OK para jogar no PC · ↑ trailer e histórico", "OK to play on PC · ↑ trailer & history");
+        c.drawText(hint, right + 24 * k, 583 * k + Ui.halfCap(heroHint), heroHint);
+    }
+
+    private float drawPillButton(Canvas c, float x, float top, boolean on, String label) {
+        if (trailerLabel == null) trailerLabel = Ui.text(Ui.semibold, 26 * k, 0xFFFFFFFF);
+        float h = 54 * k, w = 28 * k + trailerLabel.measureText(label) + 28 * k;
+        fill.setShader(null);
+        fill.setColor(on ? 0xFFFFFFFF : 0x40FFFFFF);
+        tmp.set(x, top, x + w, top + h);
+        c.drawRoundRect(tmp, h / 2, h / 2, fill);
+        trailerLabel.setColor(on ? L_INK : 0xFFFFFFFF);
+        c.drawText(label, x + 28 * k, top + h / 2 + Ui.halfCap(trailerLabel), trailerLabel);
+        return x + w;
     }
 
     /** "▶ Trailer" under the title: white when focused, glass otherwise. */

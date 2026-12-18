@@ -5,11 +5,24 @@ Set sh = CreateObject("WScript.Shell")
 dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
 Set wmi = GetObject("winmgmts:\\.\root\cimv2")
 
+' A busy WMI service can answer "quota violation" (8004106C). Then: no error box,
+' reconnect, and assume the agent is running so no duplicate copy starts.
 Function Running(pattern)
-    Running = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE CommandLine LIKE '%" & pattern & "%' AND Name LIKE 'python%'").Count > 0
+    On Error Resume Next
+    Dim res
+    Set res = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE CommandLine LIKE '%" & pattern & "%' AND Name LIKE 'python%'")
+    Running = (res.Count > 0)
+    If Err.Number <> 0 Then
+        Err.Clear
+        Running = True
+        Set wmi = GetObject("winmgmts:\\.\root\cimv2")
+    End If
+    Set res = Nothing
 End Function
 
 Function OtherKeeper()
+    On Error Resume Next
+    OtherKeeper = False
     Set me_ = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name = 'wscript.exe' AND CommandLine LIKE '%iniciar-jogos.vbs%'")
     OtherKeeper = me_.Count > 1
 End Function

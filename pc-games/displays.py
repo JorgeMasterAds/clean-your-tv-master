@@ -243,6 +243,16 @@ def tv_only(tv_monitor, saved_path):
     with open(saved_path + ".tv", "w", encoding="utf-8") as f:   # the TV goes off again once the game is over
         f.write(hw(tv["monitor"]))
     tvm = mode(tv["name"])
+    for _ in range(16):
+        if tvm is not None:
+            break
+        time.sleep(0.5)
+        tv2 = find_tv(tv_monitor)
+        if tv2 and tv2["attached"]:
+            tv = tv2
+            tvm = mode(tv["name"])
+    if tvm is None:
+        return "TV ainda está ligando o sinal HDMI; tente novamente"
     ox, oy = tvm.dmPositionX, tvm.dmPositionY
     tvm.dmFields = DM_POSITION
     tvm.dmPositionX, tvm.dmPositionY = 0, 0
